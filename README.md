@@ -41,9 +41,9 @@
         ┌─────────────────────────────────────────────────────────────┐
         │  ANYCAST PREFIX  198.51.100.1/32  (advertised from N nodes) │
         ├─────────────────────────────────────────────────────────────┤
-        │  ROOT-ANYCAST-1     unicast 192.0.2.20   ASN 4200000001     │
-        │  ROOT-ANYCAST-2     unicast 192.0.2.21   ASN 4200000002     │
-        │  ROOT-ANYCAST-N     unicast 192.0.2.22   ASN 420000000N     │
+        │  ROOT-ANYCAST-1     unicast 192.0.2.21   ASN 4200000001     │
+        │  ROOT-ANYCAST-2     unicast 192.0.2.22   ASN 4200000002     │
+        │  ROOT-ANYCAST-N     unicast 192.0.2.23   ASN 420000000N     │
         │  -----                                                      │
         │  - allow-query { any; }                                     │
         │  - listen-on { unicast; anycast; }                          │
@@ -254,7 +254,7 @@ Edit `/etc/named/acl.conf` and replace:
 | Placeholder | What to set |
 |-------------|-------------|
 | `<<MGMT_SUBNET>>/24` | The operator / monitoring management subnet |
-| `192.0.2.20/32`–`192.0.2.22/32` (in `transfer_peers`, `trusted_query`) | Each anycast instance's **unicast** IP — primary host |
+| `192.0.2.21/32`–`192.0.2.23/32` (in `transfer_peers`, `trusted_query`) | Each anycast instance's **unicast** IP — primary host |
 | `192.0.2.10/32` (in `primary_peers`) | The primary's unicast IP — anycast instances |
 
 ### Step 5 — Install the appropriate `named.conf` and zone declarations
@@ -372,7 +372,7 @@ Edit `/etc/frr/frr.conf` on each host and replace:
 | Setting | What to set |
 |---------|-------------|
 | `router bgp 4200000001` | **Unique** ASN for this node — RFC 6382 requirement |
-| `bgp router-id 192.0.2.20` | This node's unicast IP |
+| `bgp router-id 192.0.2.21` | This node's unicast IP |
 | `neighbor 192.0.2.254` | Upstream BGP peer's IP |
 | `remote-as 65000` | Upstream's ASN |
 | `198.51.100.1/32` (in prefix-list / route-map) | The shared anycast service address |
@@ -475,7 +475,7 @@ firewall-cmd --permanent --zone=public \
   --add-rich-rule='rule family="ipv4" source address="<<MGMT_SUBNET>>/24" port port="53" protocol="udp" accept'
 firewall-cmd --permanent --zone=public \
   --add-rich-rule='rule family="ipv4" source address="<<MGMT_SUBNET>>/24" port port="53" protocol="tcp" accept'
-for ip in 192.0.2.20 192.0.2.21 192.0.2.22; do
+for ip in 192.0.2.21 192.0.2.22 192.0.2.23; do
   firewall-cmd --permanent --zone=public \
     --add-rich-rule="rule family=\"ipv4\" source address=\"${ip}/32\" port port=\"53\" protocol=\"tcp\" accept"
 done
@@ -563,12 +563,12 @@ Run on **each anycast instance** — via both the unicast and the anycast IP:
 named-checkzone . /var/named/slaves/db.root
 
 # 9. Anycast instance answers authoritatively for the same SOA serial as primary
-dig @192.0.2.20 . SOA +short       # via unicast
+dig @192.0.2.21 . SOA +short       # via unicast
 dig @198.51.100.1 . SOA +short     # via anycast
 # Expected: identical serial number, identical to primary
 
 # 10. NS RRset returned by every authority is identical
-for ns in 192.0.2.10 192.0.2.20 192.0.2.21 192.0.2.22 198.51.100.1; do
+for ns in 192.0.2.10 192.0.2.21 192.0.2.22 192.0.2.23 198.51.100.1; do
   echo "=== $ns ==="
   dig @$ns . NS +short | sort
 done
@@ -629,7 +629,7 @@ To exercise BGP peering, ECMP, and health-driven withdraw before going to produc
         | ASN 4..01|  | ASN 4..02|  | ASN 4..03|
         | unicast  |  | unicast  |  | unicast  |
         | 192.0.2  |  | 192.0.2  |  | 192.0.2  |
-        |   .20    |  |   .21    |  |   .22    |
+        |   .21    |  |   .22    |  |   .23    |
         +----------+  +----------+  +----------+
                   \\       |         /
                    \\     | advertise
@@ -671,7 +671,7 @@ Edit `/etc/frr/frr.conf` and replace:
 |---------|-------------|
 | `router bgp 65000` | This router's ASN |
 | `bgp router-id 192.0.2.254` | This router's IP on the link to the anycast nodes |
-| `neighbor 192.0.2.20 / .21 / .22` | The anycast nodes' **unicast** IPs |
+| `neighbor 192.0.2.21 / .22 / .23` | The anycast nodes' **unicast** IPs |
 | `remote-as 4200000001 / 02 / 03` | Each node's **per-node** ASN (must match `frr.conf` on the node) |
 | `password CHANGE_ME_BGP_AUTH` | Per-pair BGP MD5 password (must match the node) |
 | `maximum-paths 8` | At least the number of anycast nodes you operate |
@@ -684,7 +684,7 @@ systemctl enable --now frr
 ### Step R3 — Open BGP in the firewall
 
 ```bash
-for ip in 192.0.2.20 192.0.2.21 192.0.2.22; do
+for ip in 192.0.2.21 192.0.2.22 192.0.2.23; do
   firewall-cmd --permanent --zone=public \
     --add-rich-rule="rule family=\"ipv4\" source address=\"${ip}/32\" port port=\"179\" protocol=\"tcp\" accept"
 done
@@ -705,9 +705,9 @@ vtysh -c 'show bgp ipv4 unicast 198.51.100.1/32'
 ip route show 198.51.100.1
 # Expected (with 3 healthy nodes):
 #   198.51.100.1
-#       nexthop via 192.0.2.20 dev <iface> weight 1
 #       nexthop via 192.0.2.21 dev <iface> weight 1
 #       nexthop via 192.0.2.22 dev <iface> weight 1
+#       nexthop via 192.0.2.23 dev <iface> weight 1
 ```
 
 ### Step R5 — Exercise the health-driven withdraw
@@ -874,6 +874,12 @@ These issues are documented here to prevent recurrence.
 
 A node that has the anycast IP statically on `lo` but cannot serve the zone (named crashed, AXFR never completed, zone expired) becomes a black hole — clients route to it, get nothing, never time out enough to retry elsewhere within a session. The supplied `anycast-health.sh` + FRR `redistribute connected` combination guarantees the prefix is advertised only while a local probe (`dig @127.0.0.1 . SOA`) succeeds. Default-fail-safe at startup ensures the script removes the IP before its first probe runs — a stuck script cannot leave a stale advertisement.
 
+### `anycast-health.service` must use `Wants=named.service`, never `Requires=`
+
+The health-check service exists precisely to **observe a failing named** and withdraw the anycast prefix when probes fail. Coupling it to named with `Requires=named.service` defeats that: systemd will stop the watcher every time named stops, the script's exit trap removes the IP from `lo` (good), and then nothing is left running to detect when named comes back — so when you `systemctl start named` afterwards, the IP stays withdrawn until you manually restart `anycast-health` too. Worse, on a real named crash with `Restart=` not configured, the watcher is killed at the worst possible moment.
+
+The supplied unit uses `Wants=named.service` (pull-in only, no lifecycle coupling) plus `After=named.service` (boot ordering only). The watcher then runs continuously, regardless of named's state, and the dig probe is what controls whether the anycast IP is on `lo`. The smoke-test sequence `systemctl stop named` → wait → `systemctl start named` should leave `anycast-health` `Active: active (running)` throughout; if it shows `Active: inactive (dead)` after stopping named, the unit has `Requires=named.service` and needs to be patched.
+
 ### Anycast: don't apply `no-export` to the anycast route on the originator
 
 It's tempting to mark the anycast `/32` with the `no-export` BGP community on the anycast nodes "so it doesn't leak beyond the directly-connected router". This is **wrong**: `no-export` blocks the route at *every* eBGP boundary — including the very peering between the anycast node and the upstream router. BGP on the originating node will silently keep the route in its local RIB and report `not advertised to EBGP peer`, the session stays Established, and `PfxRcd` stays at 0 on the router. The supplied `frr.conf` therefore does **not** set `no-export`; if you actually need to scope re-advertisement, do it on the *router's* outbound filter, not on the anycast originator. If you ever see `Community: no-export` on the anycast node's BGP RIB next to your service `/32`, that's the bug.
@@ -890,14 +896,14 @@ Reusing the same ASN on every anycast node makes BGP best-path selection unable 
 
 Leaving the implicit default (`auto`) makes named try to load the IANA root key and act as a partial validator — pointless on an authoritative-only root server (the validators are the *resolvers*, not the roots), and a permanent source of log noise on private root deployments. Set `dnssec-validation no;` explicitly (the supplied configs do).
 
-### `allow-transfer { 192.0.2.20; };` is **not** TSIG-enforced
+### `allow-transfer { 192.0.2.21; };` is **not** TSIG-enforced
 
 An IP-only `allow-transfer` clause allows an unauthenticated peer at that IP to AXFR the zone. The TSIG requirement comes from the `key` clause inside the ACL, as in:
 
 ```text
 acl "transfer_peers" {
     !{ !key "zone-transfer-key"; any; };
-    192.0.2.20/32;
+    192.0.2.21/32;
 };
 ```
 

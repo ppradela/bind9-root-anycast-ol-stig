@@ -22,8 +22,15 @@ Description=DNS anycast service health-check (advertises/withdraws via lo IP)
 Documentation=man:named(8)
 # Start AFTER named so a fresh boot does not flap the route up/down once.
 After=named.service network-online.target
-Wants=network-online.target
-Requires=named.service
+# Wants= (pull-in only, no lifecycle coupling) is correct here — NOT
+# Requires=. The whole point of this service is to keep running when
+# named goes down so it can probe-fail, remove the anycast address
+# from lo, and let FRR withdraw the BGP advertisement. With
+# Requires=named.service, systemd would stop the health-check
+# whenever named stops, leaving the anycast IP still on lo and FRR
+# still advertising the prefix toward an offline daemon — the
+# textbook black-hole scenario this service exists to prevent.
+Wants=network-online.target named.service
 
 [Service]
 Type=simple
