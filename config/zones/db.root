@@ -1,0 +1,110 @@
+; ============================================================================
+; /var/named/db.root
+;
+; The ROOT zone (".") — source of truth on the HIDDEN PRIMARY.
+;
+; Contents (per the Core requirements for a root authoritative server):
+;   - SOA record
+;   - NS RRset for the root itself (root-server FQDNs)
+;   - A glue records for each root-server NS, matching the authoritative A
+;     records published in the operator's own delegation
+;   - One NS + DS delegation per Top-Level Domain
+;   - NS delegation for the reverse-apex (in-addr.arpa, ip6.arpa)
+;
+; The root zone MUST delegate ONLY top-level domains. Second-level zones
+; (e.g. mission.example) are not served directly here — that would skip the
+; child KSK and break DNSSEC validation of the chain.
+;
+; Operational notes
+;   - SOA serial discipline: YYYYMMDDNN (RFC 1912 §2.2). Bump on every edit.
+;   - SOA timers are tuned for federated, austere operation: short refresh
+;     (1 h) so anycast instances pick up changes quickly when reachable, very
+;     long expire (60 d) so a partitioned instance stays usable for two
+;     months of disconnection from the hidden primary.
+;   - Referral payload (NS RRset + one glue A) is kept under 512 octets so
+;     non-EDNS resolvers do not have to retry over TCP. Trim the NS set if
+;     you add many root-server instances (the typical real-world root has
+;     ~13 NS RRs; in a private/enclave root, fewer is usually correct).
+; ============================================================================
+
+$TTL 3600
+$ORIGIN .
+
+@   IN  SOA   a.root-servers.example. hostmaster.root-servers.example. (
+              2026031101   ; serial    — YYYYMMDDNN, bump on every edit
+              3600         ; refresh   — anycast instances probe SOA every 1 h
+              900          ; retry     — retry every 15 min on failure
+              5184000      ; expire    — discard zone after 60 d disconnect
+              3600         ; minimum   — negative-cache TTL
+              )
+
+; ---- Root-server NS RRset ------------------------------------------------
+; Adjust the count and FQDNs to your operator naming. Two NS records keep the
+; referral payload comfortably inside 512 octets; add carefully.
+.   IN  NS    a.root-servers.example.
+.   IN  NS    b.root-servers.example.
+
+; ---- Glue A records for root-server NS -----------------------------------
+; MUST match the authoritative A records published for these hosts. The
+; address is the SHARED ANYCAST service address (NOT any node's unicast IP).
+a.root-servers.example.   IN  A   198.51.100.1
+b.root-servers.example.   IN  A   198.51.100.2
+
+; ---- Reverse-apex delegation --------------------------------------------
+; in-addr.arpa is co-hosted on the same infrastructure (see db.in-addr.arpa
+; for the /8 sub-delegations). NS records point at the same root-server
+; anycast addresses — glue is therefore reused; no extra glue required.
+in-addr.arpa.   IN  NS  a.root-servers.example.
+in-addr.arpa.   IN  NS  b.root-servers.example.
+
+; Optional IPv6 reverse-apex — enable when IPv6 is supported.
+;ip6.arpa.       IN  NS  a.root-servers.example.
+;ip6.arpa.       IN  NS  b.root-servers.example.
+
+; ============================================================================
+; TLD delegations
+; ============================================================================
+;
+; One stanza per TLD: NS records (with glue if the NS lives inside the TLD)
+; and the DS record set received from the TLD operator. DS records are added
+; ONLY after the child operator confirms that the matching DNSKEY exists in
+; the child zone — otherwise validation breaks the moment the DS lands here.
+;
+; To delegate an UNSIGNED TLD, omit the DS records — the parent NS records
+; remain signed in this root zone, and the child zone is served unvalidated
+; (the chain stops at the unsigned TLD). This is allowed by the requirements.
+;
+; ──────────────────────────────────────────────────────────────────────────
+; Example signed TLD — "example"
+; ──────────────────────────────────────────────────────────────────────────
+
+example.   IN  NS  ns1.example.
+example.   IN  NS  ns2.example.
+
+; Glue — required because the NS records are in-zone (inside the TLD itself).
+ns1.example.   IN  A   192.0.2.30
+ns2.example.   IN  A   192.0.2.31
+
+; DS records collected from the "example" TLD operator. Each DS MUST have a
+; matching DNSKEY in the child zone at the time of delegation. The digest
+; type values shipped here are 2 = SHA-256 (recommended) — substitute the
+; actual values returned by the child's dnssec-dsfromkey output.
+example.   IN  DS   12345 13 2 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+example.   IN  DS   54321 13 2 FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210
+
+; ──────────────────────────────────────────────────────────────────────────
+; Example UNSIGNED TLD — "test"  (no DS records published)
+; ──────────────────────────────────────────────────────────────────────────
+
+test.   IN  NS  ns1.test.
+test.   IN  NS  ns2.test.
+
+ns1.test.   IN  A   192.0.2.40
+ns2.test.   IN  A   192.0.2.41
+
+; ──────────────────────────────────────────────────────────────────────────
+; Add additional TLD delegations here. Keep referral payload < 512 octets
+; per delegation; trim NS RRsets accordingly.
+; ============================================================================
+; END
+; ============================================================================

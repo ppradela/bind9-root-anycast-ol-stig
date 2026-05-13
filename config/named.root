@@ -1,0 +1,39 @@
+; =============================================================================
+; /var/named/named.root  — root hints (root.hints) for downstream resolvers
+;
+; This file is for RECURSIVE RESOLVERS that consume this anycast root service.
+; It points directly at the SHARED ANYCAST service addresses so that BGP/OSPF
+; routes each resolver's root query to the nearest healthy root instance.
+;
+; Hand this file to every recursive resolver in the deployment as its
+; `hint-file` (BIND) or `hint-file=` setting (Unbound) or `hint-file` setting
+; (PowerDNS Recursor). It is NOT loaded by the root servers themselves.
+;
+; Replace 'root-servers.example.' with the operator's actual root-NS naming
+; scheme, and replace 198.51.100.1 / 198.51.100.2 with the actual anycast
+; service addresses configured on every anycast root instance.
+;
+; Substituting public root-hints (the IANA "named.root" file) is wrong for
+; this deployment — that points resolvers at the public Internet roots and
+; bypasses the anycast service.
+;
+; Format
+;   $TTL value applies to subsequent records. NS records carry the names of
+;   the root servers; A records carry the (anycast) addresses.
+; =============================================================================
+
+$TTL 3600000
+
+.                       3600000  IN  NS    a.root-servers.example.
+a.root-servers.example. 3600000  IN  A     198.51.100.1
+
+.                       3600000  IN  NS    b.root-servers.example.
+b.root-servers.example. 3600000  IN  A     198.51.100.2
+
+; ; Optional IPv6 root pointers — enable when IPv6 is supported.
+; a.root-servers.example. 3600000  IN  AAAA  2001:db8::1
+; b.root-servers.example. 3600000  IN  AAAA  2001:db8::2
+
+; =============================================================================
+; END
+; =============================================================================

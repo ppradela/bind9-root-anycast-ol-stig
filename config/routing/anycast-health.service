@@ -1,0 +1,53 @@
+# =============================================================================
+# /etc/systemd/system/anycast-health.service
+#
+# Health-check supervisor for the anycast root service. Runs scripts/
+# anycast-health.sh in a loop; the script probes the local named daemon and
+# adds/removes the anycast service IP from the loopback interface based on
+# the result. FRR sees the connected-route change via `redistribute
+# connected` and updates the BGP advertisement automatically (announce when
+# the IP appears, withdraw when it disappears).
+#
+# Install
+#   install -o root -g root -m 0644 anycast-health.service \
+#       /etc/systemd/system/anycast-health.service
+#   install -o root -g root -m 0750 scripts/anycast-health.sh \
+#       /usr/local/sbin/anycast-health.sh
+#   systemctl daemon-reload
+#   systemctl enable --now anycast-health.service
+# =============================================================================
+
+[Unit]
+Description=DNS anycast service health-check (advertises/withdraws via lo IP)
+Documentation=man:named(8)
+# Start AFTER named so a fresh boot does not flap the route up/down once.
+After=named.service network-online.target
+Wants=network-online.target
+Requires=named.service
+
+[Service]
+Type=simple
+# Set the anycast service address here — must match the address in
+# named-anycast.conf and in the root-hints file.
+Environment=ANYCAST_ADDR=198.51.100.1
+# Probe interval in seconds.
+Environment=PROBE_INTERVAL=5
+# Number of consecutive successful probes before announcing.
+Environment=ANNOUNCE_AFTER=2
+# Number of consecutive failed probes before withdrawing.
+Environment=WITHDRAW_AFTER=3
+ExecStart=/usr/local/sbin/anycast-health.sh
+Restart=always
+RestartSec=5
+# Capabilities — needs CAP_NET_ADMIN to add/remove the IP from lo.
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+SyslogIdentifier=anycast-health
+SyslogFacility=local5
+
+[Install]
+WantedBy=multi-user.target

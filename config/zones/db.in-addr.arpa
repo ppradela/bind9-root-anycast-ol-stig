@@ -1,0 +1,71 @@
+; ============================================================================
+; /var/named/db.in-addr.arpa
+;
+; The IPv4 reverse-apex zone — co-hosted alongside the root.
+;
+; This zone exists so that the root operator can delegate IPv4 reverse
+; lookups on full 8-bit boundaries (per /8). The child operator that owns a
+; given /8 then sub-delegates /16s and /24s under their own apex.
+;
+; Contents
+;   - SOA + NS RRset matching the root-server NS RRset (in-addr.arpa is
+;     served by the same anycast nameservers).
+;   - One NS RRset (and DS, when signed) per delegated /8 of address space.
+;
+; Operational notes
+;   - SOA serial discipline: YYYYMMDDNN (RFC 1912 §2.2). Bump on every edit.
+;   - PTR records for actual hosts are NOT served here — they live in the
+;     delegated child zone (e.g. 192.in-addr.arpa, 10.in-addr.arpa, …).
+;   - Reverse delegation on FULL 8-bit boundaries is the only shape served
+;     at this level. Sub-/8 boundaries (e.g. RFC 2317-style classless
+;     delegation of a /27) are delegated from the child operator's zone,
+;     not from this apex.
+; ============================================================================
+
+$TTL 3600
+$ORIGIN in-addr.arpa.
+
+@   IN  SOA   a.root-servers.example. hostmaster.root-servers.example. (
+              2026031101   ; serial   — bump on every edit
+              3600         ; refresh
+              900          ; retry
+              5184000      ; expire   — 60 d
+              3600         ; minimum
+              )
+
+@   IN  NS    a.root-servers.example.
+@   IN  NS    b.root-servers.example.
+
+; ============================================================================
+; /8 delegations — one stanza per delegated address octet
+; ============================================================================
+;
+; Example: delegate the 192/8 block to the operator that runs that space.
+; Their nameservers serve "192.in-addr.arpa" and sub-delegate /24s such as
+; "2.0.192.in-addr.arpa" (the reverse of 192.0.2.0/24, a full 8-bit
+; boundary).
+;
+; ──────────────────────────────────────────────────────────────────────────
+; Example delegated /8 — 192.in-addr.arpa
+; ──────────────────────────────────────────────────────────────────────────
+
+192   IN  NS  ns1.example.
+192   IN  NS  ns2.example.
+
+; DS records from the child (when the /8 is DNSSEC-signed). Omit for an
+; unsigned child — the parent NS records stay signed in this zone.
+;192   IN  DS  44444 13 2 0011223344556677889900AABBCCDDEEFF00112233445566778899AABBCCDDEEFF
+
+; ──────────────────────────────────────────────────────────────────────────
+; Example delegated /8 — 10.in-addr.arpa (private space, illustrative)
+; ──────────────────────────────────────────────────────────────────────────
+
+10    IN  NS  ns1.example.
+10    IN  NS  ns2.example.
+
+; ──────────────────────────────────────────────────────────────────────────
+; Add further /8 delegations here. PTR records for individual hosts are
+; emitted by the DELEGATED child zone, not by this apex.
+; ============================================================================
+; END
+; ============================================================================
