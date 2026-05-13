@@ -200,8 +200,13 @@ install -d -o named -g named -m 0750 /var/log/named
 
 install -d -o named -g named -m 0750 /var/named/data
 install -d -o named -g named -m 0750 /var/named/dynamic
+install -d -o named -g named -m 0700 /var/named/keys     # hidden primary only — DNSSEC KSK/ZSK
 install -d -o named -g named -m 0750 /var/named/slaves   # anycast instances only
 ```
+
+> **Don't confuse `/etc/named/keys/` with `/var/named/keys/`** — they hold different material:
+> - `/etc/named/keys/tsig.key` (mode 0640 root:named) — the **TSIG** zone-transfer key, shared identically with every peer.
+> - `/var/named/keys/K.+013+*.{key,private}` (mode 0700 named:named on the dir, 0600 on the private files) — **DNSSEC** KSK/ZSK material generated and rotated by named under `dnssec-policy` (the hidden primary's `named-hidden-primary.conf` points `key-directory` here). The hidden primary needs this directory because it signs; the anycast instances do not.
 
 **SELinux file contexts** — the bind9.16 package's policy covers `/var/named/*` but does not pre-declare `/var/log/named`. Add the type and relabel before starting the service:
 
@@ -331,22 +336,26 @@ install -o root -g root -m 0644 \
 systemctl daemon-reload
 ```
 
-### Step 7 — Configure the anycast loopback address (anycast instances only)
+### Step 7 — Allow named to bind the anycast address before it exists (anycast instances only)
 
-The anycast service address must exist on `lo` so that BIND can bind to it during startup. The health-check script will add/remove it later; for the very first start we add it manually so named succeeds:
+`anycast-health.sh` is the **sole owner** of the anycast service address on `lo`: it adds the address when the local named is healthy and removes it when not. For that arrangement to survive a fresh boot, named must be able to `listen-on { 198.51.100.1; }` even when the IP has not yet been added — otherwise startup races the health-check by a few seconds and bind() returns `address not available`.
+
+The kernel switch that allows this is `net.ipv4.ip_nonlocal_bind=1` — the same sysctl used by HAProxy, keepalived, and every other anycast/VIP setup. With it set, named's socket binds successfully regardless of whether the IP is currently on an interface; once `anycast-health.sh` adds the IP to `lo`, packets start flowing into the already-listening socket.
+
+```bash
+sysctl -w net.ipv4.ip_nonlocal_bind=1
+echo 'net.ipv4.ip_nonlocal_bind = 1' > /etc/sysctl.d/99-anycast.conf
+```
+
+> **Don't bother with NetworkManager / network-scripts persistence for the anycast IP.** OL8's NetworkManager (1.40) does not manage the `lo` device — `nmcli connection modify lo …` returns `unknown connection 'lo'` — and double-managing an IP that `anycast-health.sh` already owns just creates a race. The health script is the only thing that should ever add or remove `198.51.100.1`.
+
+For the **very first start only**, you may optionally add the IP manually so traffic flows immediately (rather than waiting for `anycast-health.sh` to come up and probe successfully):
 
 ```bash
 ip -4 addr add 198.51.100.1/32 dev lo
 ```
 
-Make it persist across reboots — `anycast-health.sh` will manage it after first start, but if the script has not yet been enabled, configure NetworkManager to apply it at boot:
-
-```bash
-nmcli connection modify lo +ipv4.addresses 198.51.100.1/32 ipv4.method manual
-nmcli connection up lo
-```
-
-> **Important:** once `anycast-health.service` is running (Step 9), it owns the address. Do NOT keep both NetworkManager and the health script trying to manage the same IP — once you have confirmed Step 9 works, remove the NetworkManager entry: `nmcli connection modify lo -ipv4.addresses 198.51.100.1/32`.
+The health script will take over from here. On subsequent reboots, no manual step is needed — named starts (binds thanks to `ip_nonlocal_bind`), then `anycast-health.service` starts (`Requires=named.service`), probes, and adds the IP after `ANNOUNCE_AFTER` good probes.
 
 ### Step 8 — Configure FRR/BGP (anycast instances only)
 
