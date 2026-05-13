@@ -793,6 +793,10 @@ Most of these affect both internet-connected and air-gapped deployments. Air-gap
 
 A node that has the anycast IP statically on `lo` but cannot serve the zone (named crashed, AXFR never completed, zone expired) becomes a black hole. The supplied `anycast-health.sh` + FRR `redistribute connected` combination guarantees the prefix is advertised only while a local probe (`dig @127.0.0.1 . SOA`) succeeds. Default-fail-safe at startup ensures a stuck script cannot leave a stale advertisement.
 
+### Anycast: don't apply `no-export` to the anycast route on the originator
+
+It's tempting to mark the anycast `/32` with the `no-export` BGP community on the anycast nodes "so it doesn't leak beyond the directly-connected router". This is **wrong**: `no-export` blocks the route at *every* eBGP boundary — including the very peering between the anycast node and the upstream router. BGP on the originating node will silently keep the route in its local RIB and report `not advertised to EBGP peer`, the session stays Established, and `PfxRcd` stays at 0 on the router. The supplied `frr.conf` therefore does **not** set `no-export`; if you actually need to scope re-advertisement, do it on the *router's* outbound filter, not on the anycast originator. If you ever see `Community: no-export` on the anycast node's BGP RIB next to your service `/32`, that's the bug.
+
 ### Anycast: per-node ASNs are required (RFC 6382)
 
 Reusing the same ASN on every anycast node makes BGP best-path selection unable to distinguish individual nodes. Operational telemetry and incident response both depend on the upstream BGP table showing different origin-ASNs per node. The supplied `frr.conf` makes this explicit; replace the placeholder ASN per node and never share.
