@@ -141,20 +141,23 @@ OL8 ships two parallel-installable BIND packages. The default `bind` package is 
 
 Run on the **staging machine** (must be running Oracle Linux 8):
 
+Stage the two package sets into **separate subdirectories** so the install command on each role is a single clean glob:
+
 ```bash
-mkdir -p ~/root-stage
+mkdir -p ~/root-stage/bind ~/root-stage/frr
 
 # BIND 9.16 server, utilities, and all dependencies
-dnf download --resolve --destdir ~/root-stage bind9.16 bind9.16-utils
+dnf download --resolve --destdir ~/root-stage/bind bind9.16 bind9.16-utils
 
 # FRR — ships in OL8 AppStream; no EPEL or third-party repo required
-dnf download --resolve --destdir ~/root-stage frr
+dnf download --resolve --destdir ~/root-stage/frr frr
 
-# Verify what was downloaded — expect bind9.16-*, bind9.16-libs-*, frr-*, …
-ls ~/root-stage/
+# Verify what was downloaded
+ls ~/root-stage/bind/        # bind9.16-*, bind9.16-libs-*, bind9.16-utils-*, …
+ls ~/root-stage/frr/         # frr-*, libyang-*, …
 ```
 
-Transfer `~/root-stage/` to **every** air-gapped DNS host (primary + each anycast instance) via approved media. The primary needs only the BIND RPMs; the anycast instances need BIND + FRR.
+Transfer `~/root-stage/` to **every** air-gapped target host via approved media. The hidden primary will install only `bind/`; the anycast instances and the test router install both `bind/` and `frr/`.
 
 ---
 
@@ -169,21 +172,26 @@ On each **air-gapped target host**, from the transferred staging directory:
 ```bash
 # bind9.16 conflicts with the legacy 9.11 'bind' package — remove it first
 dnf remove -y bind bind-utils 2>/dev/null || true
-
-# Install everything from the staging directory. The same command runs on the
-# hidden primary, every anycast instance, and the test router. FRR ends up
-# installed on the hidden primary as well — it stays disabled (the FRR
-# services aren't enabled on the primary), so this is harmless; the
-# simplification of having one identical install command on every host
-# offsets the few extra MB of unused package.
-dnf install --disablerepo='*' ~/root-stage/*.rpm
 ```
 
-If `dnf` is unavailable or repos are fully disabled, use `rpm` directly:
+On the **hidden primary** — BIND only:
+
+```bash
+dnf install --disablerepo='*' ~/root-stage/bind/*.rpm
+```
+
+On each **anycast instance** — BIND + FRR:
+
+```bash
+dnf install --disablerepo='*' ~/root-stage/bind/*.rpm ~/root-stage/frr/*.rpm
+```
+
+If `dnf` is unavailable or repos are fully disabled, use `rpm` directly with the same role split:
 
 ```bash
 rpm -e bind 2>/dev/null || true
-rpm -ivh ~/root-stage/*.rpm
+rpm -ivh ~/root-stage/bind/*.rpm                                # primary
+rpm -ivh ~/root-stage/bind/*.rpm ~/root-stage/frr/*.rpm         # anycast
 ```
 
 Confirm the installed versions:
@@ -191,12 +199,11 @@ Confirm the installed versions:
 ```bash
 named -v          # Expected: BIND 9.16.x (...)
 rpm -q frr        # Expected: frr-7.x.x-…el8       (FRR is present)
-vtysh -V          # Expected: Hello, this is FRRouting (version 7.x.x)
                   # The FRR daemons live under /usr/lib/frr/ and are NOT
                   # on the default $PATH — calling `zebra` or `bgpd`
                   # directly from a login shell returns "command not
-                  # found" even when the package is installed. Use
-                  # `vtysh -V` (or `rpm -q frr`) as the version check.
+                  # found" even when the package is installed. The
+                  # `rpm -q frr` query is the reliable version check.
 ```
 
 ### Step 2 — Verify the service accounts
@@ -575,13 +582,10 @@ To exercise BGP peering, ECMP, and health-driven withdraw inside the enclave bef
 
 ### Step R1 — Stage and install FRR, enable forwarding
 
-The router is a fourth target host that consumes the same staging bundle as everything else. On the air-gapped router host:
+The router is a fourth target host that consumes the same staging bundle as everything else. On the air-gapped router host install both `bind/` and `frr/` — FRR is what the router actually needs; BIND comes along so Step R6's optional in-enclave resolver becomes a config-only step:
 
 ```bash
-# Same single-command install used for the primary and anycast instances —
-# the router only needs FRR but installing BIND as well is harmless and
-# enables the optional in-enclave resolver in Step R6 with no extra work.
-dnf install --disablerepo='*' ~/root-stage/*.rpm
+dnf install --disablerepo='*' ~/root-stage/bind/*.rpm ~/root-stage/frr/*.rpm
 
 sed -i 's/^bgpd=no/bgpd=yes/'    /etc/frr/daemons
 sed -i 's/^zebra=no/zebra=yes/'  /etc/frr/daemons
