@@ -551,33 +551,36 @@ journalctl -u rsyslog --no-pager | tail -5
 To exercise BGP peering, ECMP, and health-driven withdraw inside the enclave before going to production, run a fourth OL8 host as the **upstream test router**. It peers with every anycast instance, installs all healthy paths into its FIB via ECMP, and forwards in-enclave client traffic destined for the anycast service IP to whichever node has the best path.
 
 ```
-                +-----------------------+
-                |  TEST ROUTER          |   ASN 65000
-                |  192.0.2.254          |   ip_forward=1
-                +-----------------------+
-                  |        |        |
-                eBGP     eBGP     eBGP
-                  |        |        |
-        +---------+   +----+---+   +---------+
-        | anycast-1|  | anycast-2|  | anycast-3|
-        | ASN 4..01|  | ASN 4..02|  | ASN 4..03|
-        | unicast  |  | unicast  |  | unicast  |
-        | 192.0.2  |  | 192.0.2  |  | 192.0.2  |
-        |   .21    |  |   .22    |  |   .23    |
-        +----------+  +----------+  +----------+
-                  \\       |         /
-                   \\     | advertise
-                    \\   | 198.51.100.1/32
-                     \\ |
-                  +-----v------+
-                  |  ANYCAST   |  198.51.100.1
-                  +------------+
-                        ^
-                        | dig @198.51.100.1 . SOA
-                  +-----+------+
-                  | IN-ENCLAVE |  (any host with route to 198.51.100.1
-                  |  RESOLVER  |   via the test router)
-                  +------------+
+                  +-----------------------+
+                  |     TEST ROUTER       |   ASN 65000
+                  |     192.0.2.254       |   ip_forward=1
+                  +-----------+-----------+
+                              |
+             +----------------+----------------+
+             |                |                |
+           eBGP             eBGP             eBGP
+             |                |                |
+        +----+-----+    +----+-----+    +----+-----+
+        | anycast-1|    | anycast-2|    | anycast-3|
+        | ASN 4..01|    | ASN 4..02|    | ASN 4..03|
+        | unicast  |    | unicast  |    | unicast  |
+        | 192.0.2  |    | 192.0.2  |    | 192.0.2  |
+        |   .21    |    |   .22    |    |   .23    |
+        +----+-----+    +----+-----+    +----+-----+
+             |                |                |
+             +----------------+----------------+
+                              |
+                              | advertise 198.51.100.1/32
+                              v
+                       +------v------+
+                       |   ANYCAST   |   198.51.100.1
+                       +-------------+
+                              ^
+                              | dig @198.51.100.1 . SOA
+                       +------+------+
+                       | IN-ENCLAVE  |   (any host with route to 198.51.100.1
+                       |   RESOLVER  |    via the test router)
+                       +-------------+
 ```
 
 ### Step R1 — Stage and install FRR, enable forwarding
