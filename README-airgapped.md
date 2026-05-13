@@ -170,14 +170,12 @@ On each **air-gapped target host**, from the transferred staging directory:
 # bind9.16 conflicts with the legacy 9.11 'bind' package — remove it first
 dnf remove -y bind bind-utils 2>/dev/null || true
 
-# Hidden primary — BIND only
-dnf install --disablerepo='*' ~/root-stage/bind9.16-*.rpm \
-                              ~/root-stage/bind9.16-libs-*.rpm \
-                              ~/root-stage/bind9.16-utils-*.rpm \
-                              ~/root-stage/bind9.16-license-*.rpm \
-                              ~/root-stage/python3-bind9.16-*.rpm
-
-# Anycast instance — BIND + FRR
+# Install everything from the staging directory. The same command runs on the
+# hidden primary, every anycast instance, and the test router. FRR ends up
+# installed on the hidden primary as well — it stays disabled (the FRR
+# services aren't enabled on the primary), so this is harmless; the
+# simplification of having one identical install command on every host
+# offsets the few extra MB of unused package.
 dnf install --disablerepo='*' ~/root-stage/*.rpm
 ```
 
@@ -192,7 +190,13 @@ Confirm the installed versions:
 
 ```bash
 named -v          # Expected: BIND 9.16.x (...)
-zebra -v          # Expected: zebra version 8.x (FRR)
+rpm -q frr        # Expected: frr-7.x.x-…el8       (FRR is present)
+vtysh -V          # Expected: Hello, this is FRRouting (version 7.x.x)
+                  # The FRR daemons live under /usr/lib/frr/ and are NOT
+                  # on the default $PATH — calling `zebra` or `bgpd`
+                  # directly from a login shell returns "command not
+                  # found" even when the package is installed. Use
+                  # `vtysh -V` (or `rpm -q frr`) as the version check.
 ```
 
 ### Step 2 — Verify the service accounts
@@ -571,10 +575,13 @@ To exercise BGP peering, ECMP, and health-driven withdraw inside the enclave bef
 
 ### Step R1 — Stage and install FRR, enable forwarding
 
-Add the FRR RPMs to your staging bundle (the package set was already downloaded in the "Stage packages" section above; the router is a fourth target host that consumes the same RPMs). Then on the air-gapped router host:
+The router is a fourth target host that consumes the same staging bundle as everything else. On the air-gapped router host:
 
 ```bash
-dnf install --disablerepo='*' ~/root-stage/frr-*.rpm
+# Same single-command install used for the primary and anycast instances —
+# the router only needs FRR but installing BIND as well is harmless and
+# enables the optional in-enclave resolver in Step R6 with no extra work.
+dnf install --disablerepo='*' ~/root-stage/*.rpm
 
 sed -i 's/^bgpd=no/bgpd=yes/'    /etc/frr/daemons
 sed -i 's/^zebra=no/zebra=yes/'  /etc/frr/daemons
@@ -664,13 +671,13 @@ ssh root-anycast-1 systemctl start named
 ### Step R6 — (Optional) Run an in-enclave resolver on the router
 
 ```bash
-# Stage and install the bind9.16 RPMs already in ~/root-stage:
-dnf install --disablerepo='*' ~/root-stage/bind9.16-*.rpm
-# Use the resolver config from the companion pdns-recursor-ol8-stig repo
-# (or a BIND-resolver config) with 'hint-file "/var/named/named.root";'
-# pointing at 198.51.100.1 — the file shipped here (config/named.root) is
-# exactly that. The full chain "in-enclave resolver → anycast root → hidden
-# primary" is then exercised from a single host without a separate client.
+# BIND was already installed by Step R1's bundle install, so only config is
+# needed here. Use the resolver config from the companion
+# pdns-recursor-ol8-stig repo (or a BIND-resolver config) with
+# 'hint-file "/var/named/named.root";' pointing at 198.51.100.1 — the file
+# shipped here (config/named.root) is exactly that. The full chain
+# "in-enclave resolver → anycast root → hidden primary" is then exercised
+# from a single host without a separate client.
 ```
 
 > **Production note:** the router config shipped here is a **lab** demonstration of the BGP-anycast contract. Production enclave routers will already exist as part of the network, and the anycast `/32` acceptance, ECMP, BGP MD5, and per-node ASN handling shown here must be implemented on those routers regardless of vendor (Cisco/Juniper/Arista equivalents follow the same shape). The principles — accept only `198.51.100.1/32` from the named anycast peers, enable multipath, require per-pair authentication, install all paths via ECMP, and trust the per-node ASN-distinguishability for telemetry — translate directly.
